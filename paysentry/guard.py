@@ -29,7 +29,7 @@ from paysentry.policy import Policy, _norm
 from paysentry import x402
 
 log = logging.getLogger("paysentry")
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 CAIP_TO_CHAIN = {"eip155:8453": "base", "eip155:84532": "base-sepolia", "eip155:1": "ethereum"}
 BUCKETS = [(1, "<1"), (10, "1-10"), (100, "10-100"), (1000, "100-1k"), (10_000, "1k-10k")]
 

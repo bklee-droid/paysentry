@@ -1,6 +1,6 @@
 # PaySentry
 
-[![PyPI](https://img.shields.io/pypi/v/paysentry.svg)](https://pypi.org/project/paysentry/) [![Python](https://img.shields.io/pypi/pyversions/paysentry.svg)](https://pypi.org/project/paysentry/) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/paysentry.svg)](https://pypi.org/project/paysentry/) [![Python](https://img.shields.io/pypi/pyversions/paysentry.svg)](https://pypi.org/project/paysentry/) [![tests](https://github.com/bklee-droid/paysentry/actions/workflows/tests.yml/badge.svg)](https://github.com/bklee-droid/paysentry/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Spending guardrails and pre-payment risk checks for AI agents.** Works with x402 in one line.
 

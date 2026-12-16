@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "paysentry"
-version = "0.1.0"
+version = "0.1.1"
 description = "Spending guardrails and pre-payment risk checks for AI agents (x402-ready)."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -26,6 +26,12 @@ classifiers = [
     "Topic :: Security",
     "Typing :: Typed",
 ]
+
+[project.urls]
+Homepage = "https://github.com/bklee-droid/paysentry"
+Source = "https://github.com/bklee-droid/paysentry"
+Issues = "https://github.com/bklee-droid/paysentry/issues"
+Demo = "https://github.com/bklee-droid/paysentry/blob/main/examples/demo_agent.py"
 
 [project.optional-dependencies]
 x402 = ["x402[httpx,evm]>=2.31"]
