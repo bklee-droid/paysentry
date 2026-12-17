@@ -21,7 +21,10 @@ class Policy:
     # --- remote risk check (Trust API) -------------------------------------------
     min_score: int = 40                           # below this -> deny
     deny_statuses: set[str] = field(default_factory=lambda: {"BLOCKLISTED", "HIGH_RISK"})
-    unknown_max_amount: float = 1.0               # UNKNOWN counterparties: allow only small payments
+    # New payees (brand-new wallet/domain, nothing known yet, NO red flags) are not blocked:
+    # they get small payments only, until they build a history.
+    new_payee_max_amount: float = 2.0             # per payment
+    new_payee_daily: float = 10.0                 # per new payee per UTC day
     send_resource: bool = True                    # False: never send the API URL with risk checks
                                                   #   (no domain/graph signals, payee-swap check off)
 

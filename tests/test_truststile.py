@@ -4,8 +4,8 @@ import json
 import httpx
 import pytest
 
-from paysentry import PaySentry, PaySentryBlocked, Policy, subject_hash
-from paysentry import x402
+from truststile import TrustStile, TrustStileBlocked, Policy, subject_hash
+from truststile import x402
 
 SELLER = "0x" + "5e" * 20
 PAYER = "0x" + "b1" * 20
@@ -26,8 +26,9 @@ def required(pay_to=SELLER, atomic="1500000"):
 
 class FakeTrustApi:
     """Plays the Trust API server."""
-    def __init__(self, score=80, status="TRUSTED", fail=False, signals=None):
+    def __init__(self, score=80, status="TRUSTED", fail=False, signals=None, extra=None):
         self.score, self.status, self.fail, self.signals = score, status, fail, signals or {}
+        self.extra = extra or {}
         self.reports, self.blocks, self.score_calls = [], [], []
 
     def handler(self, req: httpx.Request):
@@ -35,7 +36,7 @@ class FakeTrustApi:
             return httpx.Response(503)
         if req.url.path == "/v1/score":
             self.score_calls.append(dict(req.url.params))
-            return httpx.Response(200, json={"overall_status": self.status, "trust_score": {
+            return httpx.Response(200, json={"overall_status": self.status, **self.extra, "trust_score": {
                 "score": self.score, "signals": self.signals, "reasons": [{"delta": -20, "reason": "test reason"}]}})
         if req.url.path == "/v1/telemetry/deal-log":
             self.reports.append(json.loads(req.content))
@@ -48,7 +49,7 @@ class FakeTrustApi:
 
 def sentry(api: FakeTrustApi, **kw):
     http = httpx.AsyncClient(transport=httpx.MockTransport(api.handler))
-    return PaySentry("dev-key", base_url="http://trust", http=http, **kw)
+    return TrustStile("dev-key", base_url="http://trust", http=http, **kw)
 
 
 def seller_server(pay_to=SELLER, settle_ok=True):
@@ -78,7 +79,7 @@ def test_parse_v2_and_v1():
 
 # --- local guardrails ------------------------------------------------------------
 async def test_limits_and_lists_work_without_server():
-    s = PaySentry(base_url=None, policy=Policy(max_per_payment=2, daily_limit=3, block={"evil.com"}))
+    s = TrustStile(base_url=None, policy=Policy(max_per_payment=2, daily_limit=3, block={"evil.com"}))
     assert (await s.check(SELLER, 2.5)).source == "limits"
     assert (await s.check(SELLER, 1, resource="https://pay.evil.com/x")).source == "blocklist"
     assert (await s.check(SELLER, 1.5)).allowed
@@ -118,7 +119,7 @@ async def test_x402_blocked_before_signing():
     api = FakeTrustApi(score=5, status="BLOCKLISTED")
     s = sentry(api)
     async with httpx.AsyncClient(transport=s.transport(seller_server())) as c:
-        with pytest.raises(PaySentryBlocked) as e:
+        with pytest.raises(TrustStileBlocked) as e:
             await c.get(URL)
     assert "BLOCKLISTED" in str(e.value) and api.score_calls[0]["resource"] == URL
 
@@ -158,7 +159,7 @@ async def test_daily_limit_holds_across_x402_calls():
     s = sentry(FakeTrustApi(), policy=Policy(daily_limit=2.0))
     async with httpx.AsyncClient(transport=s.transport(seller_server())) as c:
         await fake_x402_flow(c)                       # 1.5 spent
-        with pytest.raises(PaySentryBlocked):
+        with pytest.raises(TrustStileBlocked):
             await c.get(URL)                          # next 1.5 would exceed 2.0
 
 
@@ -177,8 +178,8 @@ def test_hash_matches_server_rule():
 
 
 def test_cli_signup_prints_key_once(monkeypatch, capsys):
-    from paysentry import cli
-    from paysentry.api import TrustApi
+    from truststile import cli
+    from truststile.api import TrustApi
 
     async def fake_create(self, name=None):
         assert self.base.startswith("https://") and name == "demo"
@@ -186,11 +187,50 @@ def test_cli_signup_prints_key_once(monkeypatch, capsys):
     monkeypatch.setattr(TrustApi, "create_key", fake_create)
     assert cli.main(["signup", "--name", "demo"]) == 0
     out = capsys.readouterr().out
-    assert "ps_test123" in out and "PAYSENTRY_API_KEY" in out
+    assert "ps_test123" in out and "TRUSTSTILE_API_KEY" in out
 
 
 async def test_api_key_from_environment(monkeypatch):
-    monkeypatch.setenv("PAYSENTRY_API_KEY", "ps_from_env")
-    s = PaySentry()
+    monkeypatch.setenv("TRUSTSTILE_API_KEY", "ps_from_env")
+    s = TrustStile()
     assert s.api.headers == {"X-API-Key": "ps_from_env"}
     await s.aclose()
+
+
+
+# --- new payees: small payments instead of a hard block -----------------------
+NEW = {"new_payee": True, "hard_flags": [], "appeal_url": "https://example.com/appeal"}
+
+
+async def test_new_payee_gets_small_payments_only():
+    s = sentry(FakeTrustApi(score=35, status="HIGH_RISK", extra=NEW))
+    d = await s.check(SELLER, 1.5)
+    assert d.allowed and d.source == "new_payee" and "new payee" in d.reasons[0]
+    assert not (await s.check(SELLER, 2.5)).allowed                       # over 2 per payment
+    for _ in range(6):                                                    # 6 x 1.5 = 9
+        s.record_payment(SELLER, 1.5)
+    d = await s.check(SELLER, 1.5)                                        # 9 + 1.5 > 10 per day
+    assert not d.allowed and "over the new-payee limit" in d.reasons[0]
+    await s.aclose()
+
+
+async def test_red_flags_never_get_the_new_payee_allowance():
+    s = sentry(FakeTrustApi(score=35, status="HIGH_RISK", extra={**NEW, "hard_flags": ["possible payee swap"]}))
+    d = await s.check(SELLER, 0.5)
+    assert not d.allowed and d.appeal_url == "https://example.com/appeal"
+    s2 = sentry(FakeTrustApi(score=3, status="BLOCKLISTED", extra=NEW))
+    assert not (await s2.check(SELLER, 0.1)).allowed
+    await s.aclose(); await s2.aclose()
+
+
+async def test_new_payee_limits_are_configurable():
+    s = sentry(FakeTrustApi(score=35, status="HIGH_RISK", extra=NEW),
+               policy=Policy(new_payee_max_amount=5, new_payee_daily=20))
+    assert (await s.check(SELLER, 4.5)).allowed
+    await s.aclose()
+
+
+async def test_blocked_message_carries_appeal_link():
+    from truststile.guard import Decision
+    e = TrustStileBlocked(Decision(False, "x", 1, "trust_api", ["status HIGH_RISK"], appeal_url="https://a/b"))
+    assert "can appeal: https://a/b" in str(e)

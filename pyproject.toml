@@ -3,14 +3,14 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "paysentry"
-version = "0.1.1"
+name = "truststile"
+version = "0.2.0"
 description = "Spending guardrails and pre-payment risk checks for AI agents (x402-ready)."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "PaySentry authors" }]
+authors = [{ name = "TrustStile authors" }]
 dependencies = ["httpx>=0.27"]
 keywords = ["x402", "ai-agents", "payments", "fraud", "guardrails", "usdc", "base", "agent-payments"]
 classifiers = [
@@ -28,23 +28,23 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/bklee-droid/paysentry"
-Source = "https://github.com/bklee-droid/paysentry"
-Issues = "https://github.com/bklee-droid/paysentry/issues"
-Demo = "https://github.com/bklee-droid/paysentry/blob/main/examples/demo_agent.py"
+Homepage = "https://github.com/bklee-droid/truststile"
+Source = "https://github.com/bklee-droid/truststile"
+Issues = "https://github.com/bklee-droid/truststile/issues"
+Demo = "https://github.com/bklee-droid/truststile/blob/main/examples/demo_agent.py"
 
 [project.optional-dependencies]
 x402 = ["x402[httpx,evm]>=2.31"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]
 
 [project.scripts]
-paysentry = "paysentry.cli:main"
+truststile = "truststile.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["paysentry*"]
+include = ["truststile*"]
 
 [tool.setuptools.package-data]
-paysentry = ["py.typed"]
+truststile = ["py.typed"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

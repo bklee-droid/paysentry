@@ -1,6 +1,6 @@
-"""PaySentry: guardrails in front of an agent's payments.
+"""TrustStile: guardrails in front of an agent's payments.
 
-    sentry = PaySentry(api_key="...", policy=Policy(daily_limit=20))
+    sentry = TrustStile(api_key="...", policy=Policy(daily_limit=20))
     decision = await sentry.check("eip155:8453:0xSeller", amount=1.5, resource="https://api.x.com/data")
 
     # x402: one line, wrap the HTTP transport your x402 client uses
@@ -23,13 +23,13 @@ from urllib.parse import urlparse
 
 import httpx
 
-from paysentry.api import DEFAULT_URL, TrustApi
-from paysentry.ledger import Ledger
-from paysentry.policy import Policy, _norm
-from paysentry import x402
+from truststile.api import DEFAULT_URL, TrustApi
+from truststile.ledger import Ledger
+from truststile.policy import Policy, _norm
+from truststile import x402
 
-log = logging.getLogger("paysentry")
-__version__ = "0.1.1"
+log = logging.getLogger("truststile")
+__version__ = "0.2.0"
 CAIP_TO_CHAIN = {"eip155:8453": "base", "eip155:84532": "base-sepolia", "eip155:1": "ethereum"}
 BUCKETS = [(1, "<1"), (10, "1-10"), (100, "10-100"), (1000, "100-1k"), (10_000, "1k-10k")]
 
@@ -44,12 +44,16 @@ class Decision:
     score: int | None = None
     status: str | None = None
     raw: dict[str, Any] | None = None
+    appeal_url: str | None = None   # where a wrongly flagged payee can appeal
 
 
-class PaySentryBlocked(Exception):
+class TrustStileBlocked(Exception):
     def __init__(self, decision: Decision):
         self.decision = decision
-        super().__init__(f"PaySentry blocked payment to {decision.target}: {'; '.join(decision.reasons)}")
+        msg = f"TrustStile blocked payment to {decision.target}: {'; '.join(decision.reasons)}"
+        if decision.appeal_url:
+            msg += f" (payee can appeal: {decision.appeal_url})"
+        super().__init__(msg)
 
 
 def subject_hash(chain: str | None, address: str) -> str:
@@ -69,14 +73,15 @@ def _domain(resource: str | None) -> str | None:
     return ".".join(parts[-2:]) if len(parts) >= 2 else host or None
 
 
-class PaySentry:
+class TrustStile:
     def __init__(self, api_key: str | None = None, *, base_url: str | None = DEFAULT_URL,
                  policy: Policy | None = None,
                  telemetry: Literal["off", "full", "hashed"] = "off",
                  share_blocklist: bool = True, ledger_path: str | None = None,
                  http: httpx.AsyncClient | None = None):
-        api_key = api_key or os.getenv("PAYSENTRY_API_KEY") or None
-        base_url = os.getenv("PAYSENTRY_API_URL", base_url) if base_url == DEFAULT_URL else base_url
+        api_key = api_key or os.getenv("TRUSTSTILE_API_KEY") or os.getenv("PAYSENTRY_API_KEY") or None
+        if base_url == DEFAULT_URL:
+            base_url = os.getenv("TRUSTSTILE_API_URL") or os.getenv("PAYSENTRY_API_URL") or base_url
         self.policy = (policy or Policy()).normalized()
         self.api = TrustApi(api_key, base_url, http=http) if base_url else None
         self.api_key = api_key
@@ -126,22 +131,36 @@ class PaySentry:
         ts = r.get("trust_score") or {}
         score, status = ts.get("score"), r.get("overall_status")
         reasons = [x.get("reason", "") for x in ts.get("reasons", []) if (x.get("delta") or 0) < 0 or "cap" in x]
+        anomaly = bool((ts.get("signals") or {}).get("anomaly_payto_changed"))
         deny = []
         if status in p.deny_statuses:
             deny.append(f"status {status}")
         if score is not None and score < p.min_score:
             deny.append(f"score {score} < min_score {p.min_score}")
-        if status == "UNKNOWN" and amount > p.unknown_max_amount:
-            deny.append(f"unknown counterparty and amount {amount} > unknown_max_amount {p.unknown_max_amount}")
-        if (ts.get("signals") or {}).get("anomaly_payto_changed"):
+        if anomaly:
             deny.append("payee wallet differs from the one this service normally uses")
-        return Decision(not deny, t, amount, "trust_api", deny + reasons, score, status, r)
+
+        # New payee, no red flags: small payments instead of a hard block.
+        new_payee = r.get("new_payee")
+        if new_payee is None:                          # older servers: UNKNOWN means "nothing known yet"
+            new_payee = status == "UNKNOWN"
+        if (deny or status == "UNKNOWN") and new_payee and status != "BLOCKLISTED" \
+                and not r.get("hard_flags") and not anomaly:
+            spent = self.ledger.spent_today(addr)
+            if amount <= p.new_payee_max_amount and spent + amount <= p.new_payee_daily:
+                why = (f"new payee: small payments only (up to {p.new_payee_max_amount:g} each, "
+                       f"{p.new_payee_daily:g}/day; spent today {spent:g})")
+                return Decision(True, t, amount, "new_payee", [why] + reasons, score, status, r,
+                                r.get("appeal_url"))
+            deny = [f"new payee: {amount:g} is over the new-payee limit "
+                    f"({p.new_payee_max_amount:g} each, {p.new_payee_daily:g}/day; spent today {spent:g})"]
+        return Decision(not deny, t, amount, "trust_api", deny + reasons, score, status, r, r.get("appeal_url"))
 
     async def guard(self, target: str, amount: float = 0.0, resource: str | None = None) -> Decision:
-        """Like check(), but raises PaySentryBlocked when not allowed."""
+        """Like check(), but raises TrustStileBlocked when not allowed."""
         d = await self.check(target, amount, resource)
         if not d.allowed:
-            raise PaySentryBlocked(d)
+            raise TrustStileBlocked(d)
         return d
 
     # ---------------------------------------------------------- after paying
@@ -156,14 +175,14 @@ class PaySentry:
         chain = CAIP_TO_CHAIN.get(network, network)
         if self.telemetry == "hashed":
             body = {"chain": chain, "privacy": "hashed", "outcome": outcome, "protocol": "x402",
-                    "sdk": f"paysentry-py/{__version__}", "seller_hash": subject_hash(chain, seller),
+                    "sdk": f"truststile-py/{__version__}", "seller_hash": subject_hash(chain, seller),
                     "amount_bucket": amount_bucket(amount)}
             if buyer:
                 body["buyer_hash"] = subject_hash(chain, buyer)
         else:
             if not buyer or (outcome == "SUCCESS" and not tx_hash):
                 return
-            body = {"chain": chain, "outcome": outcome, "protocol": "x402", "sdk": f"paysentry-py/{__version__}",
+            body = {"chain": chain, "outcome": outcome, "protocol": "x402", "sdk": f"truststile-py/{__version__}",
                     "tx_hash": tx_hash, "buyer": buyer, "seller": seller, "amount": amount, "resource": resource}
         self._spawn(self._send(body))
 
@@ -174,7 +193,7 @@ class PaySentry:
             self.last_error = f"report failed: HTTP {e.response.status_code} {e.response.text[:300]}"
         except Exception as e:
             self.last_error = f"report failed: {type(e).__name__}: {e}"[:300]
-            log.debug("paysentry report failed: %s", e)
+            log.debug("truststile report failed: %s", e)
 
     # -------------------------------------------------------------- blocklist
     async def block(self, target: str, reason: str | None = None, related: list[str] | None = None) -> None:
@@ -198,8 +217,8 @@ class PaySentry:
         """Tier, quota and contribution status from the Trust API."""
         return await self.api.me() if self.api and self.api_key else {"tier": "local_only"}
 
-    def transport(self, inner: httpx.AsyncBaseTransport | None = None) -> "PaySentryTransport":
-        return PaySentryTransport(self, inner)
+    def transport(self, inner: httpx.AsyncBaseTransport | None = None) -> "TrustStileTransport":
+        return TrustStileTransport(self, inner)
 
     def _spawn(self, coro) -> None:
         task = asyncio.ensure_future(coro)
@@ -217,16 +236,16 @@ class PaySentry:
             await self.api.aclose()
 
 
-class PaySentryTransport(httpx.AsyncBaseTransport):
+class TrustStileTransport(httpx.AsyncBaseTransport):
     """Sits under any x402 HTTP client.
 
-    * sees the 402 first -> checks every payee option -> raises PaySentryBlocked
+    * sees the 402 first -> checks every payee option -> raises TrustStileBlocked
       BEFORE the x402 client signs anything;
     * sees the paid response -> records the spend and reports the result.
     If any payee option is denied the whole request is stopped (money first).
     """
 
-    def __init__(self, sentry: PaySentry, inner: httpx.AsyncBaseTransport | None = None):
+    def __init__(self, sentry: TrustStile, inner: httpx.AsyncBaseTransport | None = None):
         self.sentry = sentry
         self.inner = inner or httpx.AsyncHTTPTransport()
         self.pending: dict[str, list[x402.Requirement]] = {}
@@ -243,7 +262,7 @@ class PaySentryTransport(httpx.AsyncBaseTransport):
                 d = await self.sentry.check(r.target, float(r.amount), r.resource)
                 self.sentry.last_decision = d
                 if not d.allowed:
-                    raise PaySentryBlocked(d)
+                    raise TrustStileBlocked(d)
             self.pending[url] = reqs
             hdrs = [(k, v) for k, v in resp.headers.multi_items()
                     if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")]

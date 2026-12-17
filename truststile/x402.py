@@ -1,4 +1,4 @@
-"""Read x402 payment headers. No signing here: PaySentry never touches keys.
+"""Read x402 payment headers. No signing here: TrustStile never touches keys.
 
 x402 v2 (current):  402 + `PAYMENT-REQUIRED`  -> client retries with
                     `PAYMENT-SIGNATURE` -> response carries `PAYMENT-RESPONSE`.

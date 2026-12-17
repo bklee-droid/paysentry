@@ -1,0 +1,38 @@
+name: Appeal a risk decision
+description: Your wallet or service was flagged by mistake.
+title: "[Appeal] "
+labels: ["appeal"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for telling us. Please do **not** paste private keys or seed phrases. We will never ask for them.
+        This issue is public.
+  - type: input
+    id: target
+    attributes:
+      label: Flagged wallet or domain
+      placeholder: "eip155:8453:0x... or api.example.com"
+    validations:
+      required: true
+  - type: textarea
+    id: reasons
+    attributes:
+      label: Reasons shown by TrustStile
+      description: Copy the `reasons` / `hard_flags` lines from the answer or error.
+    validations:
+      required: true
+  - type: input
+    id: service
+    attributes:
+      label: Your service URL (paid to this wallet)
+      placeholder: "https://api.example.com/v1/..."
+  - type: textarea
+    id: proof
+    attributes:
+      label: Ownership proof (recommended)
+      description: "Signature of the message `TrustStile appeal for <wallet> on <date>`, made with the flagged wallet."
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else we should know
