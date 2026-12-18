@@ -4,12 +4,16 @@
 
 **Spending guardrails and pre-payment risk checks for AI agents.** Works with x402 in one line.
 
+![TrustStile demo: pays an established wallet, allows a new wallet only small payments, blocks a token contract, your blocklist and over-limit payments](docs/demo.gif)
+
+<sub>Real output of `examples/demo_agent.py` against the hosted Trust API (Dec 2026). Each risk check is one HTTPS call; latency depends on your distance to the server.</sub>
+
 Your agent can pay. TrustStile decides *whether it should*:
 
 1. **Your blocklist**: never pay these wallets or domains.
 2. **Spending limits**: per payment, per day, and per counterparty per day.
 3. **Your allowlist**: known partners skip the risk check (limits still apply).
-4. **Risk check** (Trust API): security blacklists, wallet and domain age, a community blocklist from other TrustStile users, and payee-swap detection. A payee that is just **new** (no red flags) is not blocked: it gets small payments only.
+4. **Risk check** (Trust API): the U.S. OFAC SDN sanctions list (refreshed daily; a listed payee is always blocked), security blacklists, wallet and domain age, a community blocklist from other TrustStile users, and payee-swap detection. A payee that is just **new** (no red flags) is not blocked: it gets small payments only.
 5. **Failure mode**: if the risk service is down, small payments pass and big ones stop. You set the line.
 
 Steps 1–3 run locally and work with no server at all.
